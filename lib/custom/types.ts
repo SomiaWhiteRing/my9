@@ -20,6 +20,7 @@ export interface CustomSearchResponse {
   ok: boolean;
   source: CustomSearchSource;
   items: CustomSearchItem[];
+  nextOffset?: number;
   noResultQuery: string | null;
 }
 
@@ -99,6 +100,7 @@ export function buildCustomSearchResponse(params: {
   source: CustomSearchSource;
   query: string;
   items: CustomSearchItem[];
+  nextOffset?: number;
 }): CustomSearchResponse {
   const { source, query, items } = params;
   const normalizedQuery = normalizeSearchQuery(query);
@@ -106,6 +108,7 @@ export function buildCustomSearchResponse(params: {
     ok: true,
     source,
     items,
-    noResultQuery: items.length === 0 && normalizedQuery ? normalizedQuery : null,
+    nextOffset: params.nextOffset,
+    noResultQuery: items.length === 0 && params.nextOffset === undefined && normalizedQuery ? normalizedQuery : null,
   };
 }

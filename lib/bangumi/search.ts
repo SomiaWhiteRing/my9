@@ -33,13 +33,6 @@ type BangumiV0Subject = {
   tags?: BangumiV0Tag[];
 };
 
-type BangumiV0PagedSubject = {
-  total?: number;
-  limit?: number;
-  offset?: number;
-  data?: BangumiV0Subject[];
-};
-
 type BangumiV0CharacterImages = {
   large?: string;
   medium?: string;
@@ -61,13 +54,6 @@ type BangumiV0Character = {
   infobox?: BangumiV0InfoboxItem[];
 };
 
-type BangumiV0PagedCharacter = {
-  total?: number;
-  limit?: number;
-  offset?: number;
-  data?: BangumiV0Character[];
-};
-
 type BangumiV0PersonImages = {
   large?: string;
   medium?: string;
@@ -83,13 +69,6 @@ type BangumiV0Person = {
   short_summary?: string;
   career?: string[];
   infobox?: BangumiV0InfoboxItem[];
-};
-
-type BangumiV0PagedPerson = {
-  total?: number;
-  limit?: number;
-  offset?: number;
-  data?: BangumiV0Person[];
 };
 
 function extractYear(raw?: string | null): number | undefined {
@@ -184,6 +163,7 @@ export function buildBangumiSearchResponse(
     query: string;
     kind: SubjectKind;
     items: ShareSubject[];
+    nextOffset?: number;
   }
 ): SubjectSearchResponse {
   const { query, kind, items } = params;
@@ -208,7 +188,8 @@ export function buildBangumiSearchResponse(
     source: "bangumi",
     kind,
     items: orderedItems,
-    noResultQuery: visibleItems.length === 0 && query.trim() ? query : null,
+    nextOffset: params.nextOffset,
+    noResultQuery: visibleItems.length === 0 && params.nextOffset === undefined && query.trim() ? query : null,
   };
 }
 
@@ -247,17 +228,41 @@ function toShareSubject(item: BangumiV0Subject): ShareSubject {
   };
 }
 
+const BANGUMI_PAGE_SIZE = 20;
+
+type BangumiSearchPage = Pick<SubjectSearchResponse, "items" | "nextOffset">;
+
+async function fetchBangumiPage<T>(
+  endpoint: "subjects" | "characters" | "persons",
+  body: { keyword: string },
+  offset: number,
+) {
+  const url = `${BANGUMI_API_BASE_URL}/v0/search/${endpoint}?limit=${BANGUMI_PAGE_SIZE}&offset=${offset}`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: toBangumiRequestHeaders(),
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const label = { subjects: "Bangumi", characters: "Bangumi character", persons: "Bangumi person" }[endpoint];
+    throw new Error(`${label} search failed: ${response.status}`);
+  }
+  const json = (await response.json()) as { data?: T[]; total?: number };
+  const data = Array.isArray(json?.data) ? json.data : [];
+  const next = offset + BANGUMI_PAGE_SIZE;
+  return { data, nextOffset: data.length === BANGUMI_PAGE_SIZE && next < (json.total ?? 0) ? next : undefined };
+}
+
 export async function searchBangumiSubjects(
   params: {
     query: string;
     kind: SubjectKind;
+    offset?: number;
   }
-): Promise<ShareSubject[]> {
-  const { query, kind } = params;
+): Promise<BangumiSearchPage> {
+  const { query, kind, offset = 0 } = params;
   const q = query.trim();
-  if (!q) {
-    return [];
-  }
+  if (!q) return { items: [] };
   const keyword = toBangumiKeyword(q);
 
   const kindMeta = getSubjectKindMeta(kind);
@@ -277,28 +282,15 @@ export async function searchBangumiSubjects(
     requestBody.filter.type = kindMeta.search.typeFilter;
   }
 
-  const response = await fetch(`${BANGUMI_API_BASE_URL}/v0/search/subjects?limit=20`, {
-    method: "POST",
-    headers: toBangumiRequestHeaders(),
-    body: JSON.stringify(requestBody),
-
-  });
-
-  if (!response.ok) {
-    throw new Error(`Bangumi search failed: ${response.status}`);
-  }
-
-  const json = (await response.json()) as BangumiV0PagedSubject;
-  const list = Array.isArray(json?.data) ? json.data : [];
-
-  let items = list.map(toShareSubject);
+  const { data, nextOffset } = await fetchBangumiPage<BangumiV0Subject>("subjects", requestBody, offset);
+  let items = data.map(toShareSubject);
   const strictPlatform = kindMeta.search.strictPlatform;
   if (strictPlatform) {
     items = items.filter((item) => item.subjectPlatform === strictPlatform);
   }
   items = filterBlockedSubjects(items);
 
-  return items.slice(0, 20);
+  return { items, nextOffset };
 }
 
 function toBangumiRequestHeaders() {
@@ -392,44 +384,16 @@ function toShareSubjectFromPerson(item: BangumiV0Person): ShareSubject {
   };
 }
 
-export async function searchBangumiCharacters(params: { query: string }): Promise<ShareSubject[]> {
-  const { query } = params;
-  const q = query.trim();
-  if (!q) return [];
-
-  const response = await fetch(`${BANGUMI_API_BASE_URL}/v0/search/characters?limit=20`, {
-    method: "POST",
-    headers: toBangumiRequestHeaders(),
-    body: JSON.stringify({ keyword: q }),
-
-  });
-
-  if (!response.ok) {
-    throw new Error(`Bangumi character search failed: ${response.status}`);
-  }
-
-  const json = (await response.json()) as BangumiV0PagedCharacter;
-  const list = Array.isArray(json?.data) ? json.data : [];
-  return list.map(toShareSubjectFromCharacter).slice(0, 20);
+export async function searchBangumiCharacters(params: { query: string; offset: number }): Promise<BangumiSearchPage> {
+  const keyword = params.query.trim();
+  if (!keyword) return { items: [] };
+  const { data, nextOffset } = await fetchBangumiPage<BangumiV0Character>("characters", { keyword }, params.offset);
+  return { items: data.map(toShareSubjectFromCharacter), nextOffset };
 }
 
-export async function searchBangumiPersons(params: { query: string }): Promise<ShareSubject[]> {
-  const { query } = params;
-  const q = query.trim();
-  if (!q) return [];
-
-  const response = await fetch(`${BANGUMI_API_BASE_URL}/v0/search/persons?limit=20`, {
-    method: "POST",
-    headers: toBangumiRequestHeaders(),
-    body: JSON.stringify({ keyword: q }),
-
-  });
-
-  if (!response.ok) {
-    throw new Error(`Bangumi person search failed: ${response.status}`);
-  }
-
-  const json = (await response.json()) as BangumiV0PagedPerson;
-  const list = Array.isArray(json?.data) ? json.data : [];
-  return list.map(toShareSubjectFromPerson).slice(0, 20);
+export async function searchBangumiPersons(params: { query: string; offset: number }): Promise<BangumiSearchPage> {
+  const keyword = params.query.trim();
+  if (!keyword) return { items: [] };
+  const { data, nextOffset } = await fetchBangumiPage<BangumiV0Person>("persons", { keyword }, params.offset);
+  return { items: data.map(toShareSubjectFromPerson), nextOffset };
 }

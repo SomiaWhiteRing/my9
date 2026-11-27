@@ -30,6 +30,8 @@ interface SearchDialogProps {
   query: string;
   onQueryChange: (value: string) => void;
   loading: boolean;
+  loadingMore: boolean;
+  onLoadMore?: () => void;
   error: string;
   results: ShareGame[];
   noResultQuery: string | null;
@@ -68,6 +70,8 @@ export function SearchDialog({
   query,
   onQueryChange,
   loading,
+  loadingMore,
+  onLoadMore,
   error,
   results,
   noResultQuery,
@@ -87,12 +91,12 @@ export function SearchDialog({
 
   const state: ViewState = useMemo(() => {
     if (loading) return "searching";
-    if (error) return "error";
+    if (error && !onLoadMore) return "error";
     if (trimmedQuery.length === 0) return "idle";
-    if (hasSearchedCurrentQuery && orderedResults.length > 0) return "success";
+    if (hasSearchedCurrentQuery && (orderedResults.length > 0 || onLoadMore)) return "success";
     if (hasSearchedCurrentQuery && orderedResults.length === 0) return "no-results";
     return "idle";
-  }, [error, hasSearchedCurrentQuery, loading, orderedResults.length, trimmedQuery]);
+  }, [error, hasSearchedCurrentQuery, loading, onLoadMore, orderedResults.length, trimmedQuery]);
 
   useEffect(() => {
     if (!open) return;
@@ -217,6 +221,18 @@ export function SearchDialog({
                   <p className="mt-1 truncate text-xs sm:mt-2 sm:text-sm">{displayName(game)}</p>
                 </button>
               ))}
+              {onLoadMore && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="col-span-full justify-self-center"
+                  disabled={loadingMore}
+                  onClick={onLoadMore}
+                >
+                  加载更多
+                </Button>
+              )}
             </div>
           ) : (
             <SearchStatus
@@ -233,8 +249,9 @@ export function SearchDialog({
 
         <DialogFooter className="mt-2 flex flex-col justify-between border-t pt-2 sm:flex-row sm:justify-between">
           <div className="mb-2 text-xs text-muted-foreground sm:mb-0">
-            {orderedResults.length > 0 ? `共 ${orderedResults.length} 条结果` : ""}
+            {orderedResults.length > 0 ? `${onLoadMore ? "已显示" : "共"} ${orderedResults.length} 条结果` : ""}
           </div>
+          {state === "success" && error && <span role="alert" className="text-sm text-red-500">{error}</span>}
           <Button
             variant="outline"
             size="sm"

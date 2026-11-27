@@ -4,7 +4,7 @@ import {
   parseCustomSearchSource,
   searchCustomSource,
 } from "@/lib/custom/search";
-import { normalizeSearchQuery } from "@/lib/search/query";
+import { normalizeSearchQuery, parseSearchOffset } from "@/lib/search/query";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -27,8 +27,8 @@ export async function GET(request: Request) {
   }
 
   try {
-    const items = await searchCustomSource({ source, query });
-    return Response.json(buildCustomSearchResponse({ source, query, items }));
+    const page = await searchCustomSource({ source, query, offset: parseSearchOffset(searchParams.get("offset")) });
+    return Response.json(buildCustomSearchResponse({ source, query, ...page }));
   } catch (error) {
     return Response.json(
       {

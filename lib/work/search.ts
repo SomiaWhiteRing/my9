@@ -254,7 +254,7 @@ export async function searchWorkSubjects(params: {
   }
 
   const [bangumiResult, tmdbMovieResult, tmdbTvResult] = await Promise.allSettled([
-    withTimeout(searchBangumiSubjects({ query: q, kind: "work" }), SOURCE_TIMEOUT_MS, "bangumi"),
+    withTimeout(searchBangumiSubjects({ query: q, kind: "work" }).then((page) => page.items), SOURCE_TIMEOUT_MS, "bangumi"),
     withTimeout(
       searchTmdbMovie({ query: q, kind: "movie" }).then((items) => withNamespacedId(items, "tmdb", "movie")),
       SOURCE_TIMEOUT_MS,

@@ -27,9 +27,11 @@ function extractYear(raw?: string | null): number | undefined {
   return year;
 }
 
-function buildBangumiSearchItems(query: string) {
-  return searchBangumiSubjects({ query, kind: "work" }).then((items) =>
-    items.slice(0, SEARCH_LIMIT).map<CustomSearchItem>((item) => ({
+async function buildBangumiSearchItems(query: string, offset: number) {
+  const page = await searchBangumiSubjects({ query, kind: "work", offset });
+  return {
+    nextOffset: page.nextOffset,
+    items: page.items.map<CustomSearchItem>((item) => ({
       id: String(item.id),
       name: item.name,
       localizedName: item.localizedName,
@@ -41,8 +43,8 @@ function buildBangumiSearchItems(query: string) {
         ? `https://bgm.tv/subject/${String(item.id).trim()}`
         : undefined,
       releaseYear: item.releaseYear,
-    }))
-  );
+    })),
+  };
 }
 
 async function fetchTmdbMultiSearch(query: string): Promise<TmdbMultiResult[]> {
@@ -109,18 +111,17 @@ export function parseCustomSearchSource(value: string | null | undefined): Custo
 export async function searchCustomSource(params: {
   source: CustomSearchSource;
   query: string;
-}): Promise<CustomSearchItem[]> {
+  offset: number;
+}) {
   const { source, query } = params;
   const normalizedQuery = normalizeSearchQuery(query);
-  if (!normalizedQuery) {
-    return [];
-  }
+  if (!normalizedQuery) return { items: [] };
 
   if (source === "bangumi") {
-    return buildBangumiSearchItems(normalizedQuery);
+    return buildBangumiSearchItems(normalizedQuery, params.offset);
   }
   if (source === "tmdb") {
-    return buildTmdbSearchItems(normalizedQuery);
+    return { items: await buildTmdbSearchItems(normalizedQuery) };
   }
-  return buildAppleSearchItems(normalizedQuery);
+  return { items: await buildAppleSearchItems(normalizedQuery) };
 }

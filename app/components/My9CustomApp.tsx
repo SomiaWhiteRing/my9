@@ -1,3 +1,4 @@
+import { appendSearchPage } from "@/lib/search/query";
 import { searchCustomFromBrowser } from "@/lib/search/client";
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, ChevronsUpDown } from "lucide-react";
@@ -77,7 +78,9 @@ export default function My9CustomApp() {
   const [searchTab, setSearchTab] = useState<CustomSearchTab>("bangumi");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchCommittedQuery, setSearchCommittedQuery] = useState("");
-  const [searchLoading, setSearchLoading] = useState(false);
+  const [loadingOffset, setLoadingOffset] = useState<number | null>(null);
+  const [nextOffset, setNextOffset] = useState<number>();
+  const searchRequest = useRef(0);
   const [searchError, setSearchError] = useState("");
   const [searchResults, setSearchResults] = useState<CustomSearchItem[]>([]);
   const [searchNoResultQuery, setSearchNoResultQuery] = useState<string | null>(null);
@@ -205,12 +208,19 @@ export default function My9CustomApp() {
     pushToast("info", "已清空当前九宫格");
   }
 
-  function resetSearchState() {
+  function clearSearchResults() {
+    searchRequest.current++;
+    setNextOffset(undefined);
+    setLoadingOffset(null);
     setSearchQuery("");
     setSearchCommittedQuery("");
     setSearchError("");
     setSearchResults([]);
     setSearchNoResultQuery(null);
+  }
+
+  function resetSearchState() {
+    clearSearchResults();
     setPendingSelection(null);
     setPendingTitle("");
   }
@@ -231,11 +241,7 @@ export default function My9CustomApp() {
   function openSearch(index: number) {
     const entry = entries[index];
     setSelectedSlot(index);
-    setSearchQuery("");
-    setSearchCommittedQuery("");
-    setSearchError("");
-    setSearchResults([]);
-    setSearchNoResultQuery(null);
+    clearSearchResults();
     if (entry) {
       setSearchTab(entry.source === "upload" ? "upload" : entry.source);
       setPendingSelection(buildPendingSelectionFromEntry(entry));
@@ -257,43 +263,40 @@ export default function My9CustomApp() {
     }
   }
 
-  async function handleSearchSubmit() {
-    const trimmedQuery = searchQuery.trim();
-    if (!trimmedQuery || searchTab === "upload") {
-      return;
+  async function handleSearchSubmit(offset = 0) {
+    const query = (offset ? searchCommittedQuery : searchQuery).trim();
+    if (!query || searchTab === "upload") return;
+
+    const request = ++searchRequest.current;
+    setLoadingOffset(offset);
+    setSearchError("");
+    setSearchCommittedQuery(query);
+    if (!offset) {
+      setNextOffset(undefined);
+      setSearchResults([]);
     }
 
-    setSearchLoading(true);
-    setSearchError("");
-    setSearchCommittedQuery(trimmedQuery);
-
     try {
-      const json = await searchCustomFromBrowser(trimmedQuery, searchTab);
-      if (!json.ok) {
-        setSearchError(json.error || "搜索失败，请稍后重试");
-        setSearchResults([]);
-        setSearchNoResultQuery(typeof json.noResultQuery === "string" ? json.noResultQuery : trimmedQuery);
+      const page = await searchCustomFromBrowser(query, searchTab, offset);
+      if (request !== searchRequest.current) return;
+      if (!page.ok) {
+        setSearchError(page.error || "搜索失败，请稍后重试");
         return;
       }
-
-      setSearchResults(Array.isArray(json.items) ? json.items : []);
-      setSearchNoResultQuery(typeof json.noResultQuery === "string" ? json.noResultQuery : null);
+      const items = Array.isArray(page.items) ? page.items : [];
+      setSearchResults((previous) => offset ? appendSearchPage(previous, items) : items);
+      setNextOffset(page.nextOffset);
+      setSearchNoResultQuery(page.noResultQuery);
     } catch {
-      setSearchError("搜索失败，请稍后重试");
-      setSearchResults([]);
-      setSearchNoResultQuery(trimmedQuery);
+      if (request === searchRequest.current) setSearchError("搜索失败，请稍后重试");
     } finally {
-      setSearchLoading(false);
+      if (request === searchRequest.current) setLoadingOffset(null);
     }
   }
 
   function handleTabChange(nextTab: CustomSearchTab) {
     setSearchTab(nextTab);
-    setSearchQuery("");
-    setSearchCommittedQuery("");
-    setSearchError("");
-    setSearchResults([]);
-    setSearchNoResultQuery(null);
+    clearSearchResults();
   }
 
   function handlePickSearchResult(item: CustomSearchItem) {
@@ -537,15 +540,16 @@ export default function My9CustomApp() {
         query={searchQuery}
         committedQuery={searchCommittedQuery}
         onQueryChange={(value) => {
-          setSearchQuery(value);
-          setSearchError("");
-          if (value.trim().length === 0) {
-            setSearchCommittedQuery("");
-            setSearchResults([]);
-            setSearchNoResultQuery(null);
+          if (!value.trim()) {
+            clearSearchResults();
+          } else {
+            setSearchQuery(value);
+            setSearchError("");
           }
         }}
-        loading={searchLoading}
+        loading={loadingOffset === 0}
+        loadingMore={loadingOffset !== null && loadingOffset > 0}
+        onLoadMore={nextOffset === undefined ? undefined : () => handleSearchSubmit(nextOffset)}
         error={searchError}
         results={searchResults}
         noResultQuery={searchNoResultQuery}
@@ -553,7 +557,7 @@ export default function My9CustomApp() {
         pendingTitle={pendingTitle}
         selectedSlotIndex={selectedSlot}
         onPendingTitleChange={setPendingTitle}
-        onSubmitSearch={handleSearchSubmit}
+        onSubmitSearch={() => handleSearchSubmit()}
         onPickResult={handlePickSearchResult}
         onConfirmSelection={handleConfirmSelection}
         onSelectUploadFile={handleSelectUploadFile}

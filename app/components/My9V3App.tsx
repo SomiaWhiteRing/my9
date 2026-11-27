@@ -24,7 +24,7 @@ import {
 import { FILL_MODE_ORDER, FillMode, getFillModeMeta } from "@/lib/fill-mode";
 import { searchSubjectsFromBrowser } from "@/lib/search/client";
 import { ItunesHttpError } from "@/lib/itunes/search";
-import { normalizeSearchQuery } from "@/lib/search/query";
+import { appendSearchPage, normalizeSearchQuery } from "@/lib/search/query";
 import { SubjectSearchResponse, ShareGame } from "@/lib/share/types";
 import { cn } from "@/lib/utils";
 
@@ -39,6 +39,7 @@ type DraftSnapshot = {
 };
 
 type SearchMeta = {
+  nextOffset?: number;
   noResultQuery: string | null;
 };
 
@@ -71,7 +72,7 @@ function normalizeGamesForState(games?: Array<ShareGame | null>) {
 }
 
 const CREATOR_STORAGE_KEY = "my-nine-creator:v1";
-const SEARCH_CLIENT_CACHE_SESSION_KEY = "my-nine-search-cache:v1";
+const SEARCH_CLIENT_CACHE_SESSION_KEY = "my-nine-search-cache:v2";
 const SEARCH_CLIENT_CACHE_TTL_MS = 15 * 60 * 1000;
 const SEARCH_CLIENT_CACHE_MAX = 192;
 const SEARCH_REQUEST_COOLDOWN_MS = 400;
@@ -187,6 +188,7 @@ export default function My9V3App({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchLoading, setSearchLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [searchResults, setSearchResults] = useState<ShareGame[]>([]);
   const [searchActiveIndex, setSearchActiveIndex] = useState(-1);
@@ -416,6 +418,9 @@ export default function My9V3App({
       return;
     }
 
+    const request = { key: cacheKey, requestedAt: now };
+    lastSearchRequestRef.current = request;
+    setLoadingMore(false);
     const cached = searchClientCacheRef.current.get(cacheKey);
     if (cached && cached.expiresAt > now) {
       const response = cached.response;
@@ -424,6 +429,7 @@ export default function My9V3App({
       setSearchResults(Array.isArray(response.items) ? response.items : []);
       setSearchMeta({
         noResultQuery: typeof response.noResultQuery === "string" ? response.noResultQuery : null,
+        nextOffset: response.nextOffset,
       });
       setSearchActiveIndex(response.items.length > 0 ? 0 : -1);
       return;
@@ -434,10 +440,6 @@ export default function My9V3App({
       persistSearchClientCache();
     }
 
-    lastSearchRequestRef.current = {
-      key: cacheKey,
-      requestedAt: now,
-    };
     setSearchLoading(true);
     setSearchError("");
     setSearchActiveIndex(-1);
@@ -445,6 +447,7 @@ export default function My9V3App({
 
     try {
       const json = await searchSubjectsFromBrowser(normalizedQuery, kind);
+      if (lastSearchRequestRef.current !== request) return;
       if (!json?.ok) {
         setSearchError(toSearchFailureMessage(kind, json?.error));
         setSearchResults([]);
@@ -463,6 +466,7 @@ export default function My9V3App({
               : "bangumi",
         kind,
         items: Array.isArray(json.items) ? json.items : [],
+        nextOffset: json.nextOffset,
         noResultQuery: typeof json.noResultQuery === "string" ? json.noResultQuery : null,
       };
 
@@ -478,14 +482,40 @@ export default function My9V3App({
       setSearchResults(nextResponse.items);
       setSearchMeta({
         noResultQuery: nextResponse.noResultQuery,
+        nextOffset: nextResponse.nextOffset,
       });
       setSearchActiveIndex(nextResponse.items.length > 0 ? 0 : -1);
     } catch (error) {
+      if (lastSearchRequestRef.current !== request) return;
       setSearchError(toSearchFailureMessage(kind, error instanceof ItunesHttpError ? error.message : undefined));
       setSearchResults([]);
       setSearchMeta(createSearchMeta(normalizedQuery));
     } finally {
-      setSearchLoading(false);
+      if (lastSearchRequestRef.current === request) setSearchLoading(false);
+    }
+  }
+
+  async function loadMoreResults() {
+    const offset = searchMeta.nextOffset;
+    if (offset === undefined || loadingMore) return;
+
+    const search = lastSearchRequestRef.current;
+    setLoadingMore(true);
+    setSearchError("");
+    try {
+      const page = await searchSubjectsFromBrowser(searchCommittedQuery, kind, offset);
+      if (lastSearchRequestRef.current !== search) return;
+      if (!page.ok) {
+        setSearchError(toSearchFailureMessage(kind, page.error));
+        return;
+      }
+
+      setSearchResults(appendSearchPage(searchResults, page.items));
+      setSearchMeta({ noResultQuery: searchResults.length ? null : page.noResultQuery, nextOffset: page.nextOffset });
+    } catch {
+      if (lastSearchRequestRef.current === search) setSearchError(toSearchFailureMessage(kind));
+    } finally {
+      if (lastSearchRequestRef.current === search) setLoadingMore(false);
     }
   }
 
@@ -809,12 +839,17 @@ export default function My9V3App({
           setSearchError("");
           setSearchActiveIndex(-1);
           if (value.trim().length === 0) {
+            lastSearchRequestRef.current = null;
+            setSearchLoading(false);
+            setLoadingMore(false);
             setSearchResults([]);
             setSearchCommittedQuery("");
             setSearchMeta(createSearchMeta());
           }
         }}
         loading={searchLoading}
+        loadingMore={loadingMore}
+        onLoadMore={searchMeta.nextOffset === undefined ? undefined : loadMoreResults}
         error={searchError}
         results={searchResults}
         noResultQuery={searchMeta.noResultQuery}

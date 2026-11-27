@@ -30,6 +30,8 @@ interface CustomSearchDialogProps {
   committedQuery: string;
   onQueryChange: (value: string) => void;
   loading: boolean;
+  loadingMore: boolean;
+  onLoadMore?: () => void;
   error: string;
   results: CustomSearchItem[];
   noResultQuery: string | null;
@@ -114,6 +116,8 @@ export function CustomSearchDialog({
   committedQuery,
   onQueryChange,
   loading,
+  loadingMore,
+  onLoadMore,
   error,
   results,
   noResultQuery,
@@ -136,12 +140,12 @@ export function CustomSearchDialog({
   const state: ViewState = useMemo(() => {
     if (activeTab === "upload") return "idle";
     if (loading) return "searching";
-    if (error) return "error";
+    if (error && !onLoadMore) return "error";
     if (trimmedQuery.length === 0) return "idle";
-    if (hasSearchedCurrentQuery && results.length > 0) return "success";
+    if (hasSearchedCurrentQuery && (results.length > 0 || onLoadMore)) return "success";
     if (hasSearchedCurrentQuery && results.length === 0) return "no-results";
     return "idle";
-  }, [activeTab, error, hasSearchedCurrentQuery, loading, results.length, trimmedQuery]);
+  }, [activeTab, error, hasSearchedCurrentQuery, loading, onLoadMore, results.length, trimmedQuery]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -267,6 +271,12 @@ export function CustomSearchDialog({
                       <p className="mt-1 truncate text-xs text-card-foreground sm:mt-2 sm:text-sm">{displayName(item)}</p>
                     </button>
                   ))}
+                  {error && <span role="alert" className="col-span-full text-center text-sm text-red-500">{error}</span>}
+                  {onLoadMore && (
+                    <Button type="button" variant="outline" size="sm" className="col-span-full justify-self-center" disabled={loadingMore} onClick={onLoadMore}>
+                      加载更多
+                    </Button>
+                  )}
                 </div>
               ) : (
                 <SearchStatus

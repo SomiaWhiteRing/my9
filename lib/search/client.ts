@@ -24,8 +24,8 @@ async function fetchSearch<T extends { ok: boolean }>(url: string, direct?: () =
   return response.ok ? data : { ...data, ok: false };
 }
 
-export function searchSubjectsFromBrowser(query: string, kind: SubjectKind) {
-  const url = `/api/subjects/search?q=${encodeURIComponent(query)}&kind=${kind}`;
+export function searchSubjectsFromBrowser(query: string, kind: SubjectKind, offset = 0) {
+  const url = `/api/subjects/search?q=${encodeURIComponent(query)}&kind=${kind}${offset ? `&offset=${offset}` : ""}`;
   if (kind !== "song" && kind !== "album") return fetchSearch<SubjectSearchResponse>(url);
   return fetchSearch(url, async () => {
     const items = kind === "song" ? await searchItunesSong({ query, kind }) : await searchItunesAlbum({ query, kind });
@@ -33,8 +33,8 @@ export function searchSubjectsFromBrowser(query: string, kind: SubjectKind) {
   });
 }
 
-export function searchCustomFromBrowser(query: string, source: CustomSearchSource) {
-  const url = `/api/custom/search?q=${encodeURIComponent(query)}&source=${source}`;
+export function searchCustomFromBrowser(query: string, source: CustomSearchSource, offset = 0) {
+  const url = `/api/custom/search?q=${encodeURIComponent(query)}&source=${source}${offset ? `&offset=${offset}` : ""}`;
   if (source !== "apple") return fetchSearch<CustomSearchResponse>(url);
   return fetchSearch(url, async () => {
     const normalized = normalizeSearchQuery(query);

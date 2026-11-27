@@ -25,6 +25,7 @@ export interface SubjectSearchResponse {
   source: "bangumi" | "tmdb" | "itunes" | "mixed";
   kind: SubjectKind;
   items: ShareSubject[];
+  nextOffset?: number;
   noResultQuery: string | null;
 }
 

@@ -5,7 +5,7 @@ import {
   searchBangumiCharacters,
   searchBangumiPersons,
 } from "@/lib/bangumi/search";
-import { normalizeSearchQuery } from "@/lib/search/query";
+import { normalizeSearchQuery, parseSearchOffset } from "@/lib/search/query";
 
 const SEARCH_CDN_TTL_SECONDS = 900;
 const SEARCH_STALE_TTL_SECONDS = 86400;
@@ -20,10 +20,10 @@ const NO_STORE_HEADERS = {
   "Cache-Control": "no-store, max-age=0",
 };
 
-type SearchItems = Awaited<ReturnType<typeof searchBangumiSubjects>>;
+type SearchPage = Awaited<ReturnType<typeof searchBangumiCharacters>>;
 type SearchMemoryStore = {
-  resultCache: Map<string, { expiresAt: number; items: SearchItems }>;
-  inflight: Map<string, Promise<SearchItems>>;
+  resultCache: Map<string, { expiresAt: number; page: SearchPage }>;
+  inflight: Map<string, Promise<SearchPage>>;
   rateLimit: Map<string, { windowStart: number; count: number }>;
   lastRateLimitCleanup: number;
   rateLimitBlockedCount: number;
@@ -36,8 +36,8 @@ function getSearchMemoryStore(): SearchMemoryStore {
 
   if (!g.__MY9_BANGUMI_SEARCH_MEMORY__) {
     g.__MY9_BANGUMI_SEARCH_MEMORY__ = {
-      resultCache: new Map<string, { expiresAt: number; items: SearchItems }>(),
-      inflight: new Map<string, Promise<SearchItems>>(),
+      resultCache: new Map(),
+      inflight: new Map(),
       rateLimit: new Map<string, { windowStart: number; count: number }>(),
       lastRateLimitCleanup: 0,
       rateLimitBlockedCount: 0,
@@ -47,16 +47,12 @@ function getSearchMemoryStore(): SearchMemoryStore {
   return g.__MY9_BANGUMI_SEARCH_MEMORY__;
 }
 
-function trimSearchMemoryCache(cache: Map<string, { expiresAt: number; items: SearchItems }>) {
+function trimSearchMemoryCache(cache: SearchMemoryStore["resultCache"]) {
   while (cache.size > SEARCH_MEMORY_CACHE_MAX) {
     const firstKey = cache.keys().next().value;
     if (!firstKey) return;
     cache.delete(firstKey);
   }
-}
-
-function toSearchCacheKey(kind: SubjectKind, query: string) {
-  return `${kind}:${normalizeSearchQuery(query)}`;
 }
 
 function toRateLimitKey(kind: SubjectKind, ip: string) {
@@ -170,14 +166,14 @@ function createSearchCacheHeaders() {
   };
 }
 
-async function getCachedSearchItems(query: string, kind: SubjectKind): Promise<SearchItems> {
+async function getCachedSearchPage(query: string, kind: SubjectKind, offset: number): Promise<SearchPage> {
   const memory = getSearchMemoryStore();
-  const key = toSearchCacheKey(kind, query);
+  const key = `${kind}:${offset}:${query}`;
   const now = Date.now();
 
   const cached = memory.resultCache.get(key);
   if (cached && cached.expiresAt > now) {
-    return cached.items;
+    return cached.page;
   }
 
   if (cached) {
@@ -190,20 +186,20 @@ async function getCachedSearchItems(query: string, kind: SubjectKind): Promise<S
   }
 
   const requestPromise = kind === "character"
-    ? searchBangumiCharacters({ query })
+    ? searchBangumiCharacters({ query, offset })
     : kind === "person"
-      ? searchBangumiPersons({ query })
-      : searchBangumiSubjects({ query, kind });
+      ? searchBangumiPersons({ query, offset })
+      : searchBangumiSubjects({ query, kind, offset });
   memory.inflight.set(key, requestPromise);
 
   try {
-    const items = await requestPromise;
+    const page = await requestPromise;
     memory.resultCache.set(key, {
       expiresAt: now + SEARCH_MEMORY_TTL_MS,
-      items,
+      page,
     });
     trimSearchMemoryCache(memory.resultCache);
-    return items;
+    return page;
   } finally {
     if (memory.inflight.get(key) === requestPromise) {
       memory.inflight.delete(key);
@@ -250,8 +246,8 @@ export async function handleBangumiSearchRequest(
   }
 
   try {
-    const items = await getCachedSearchItems(query, kind);
-    return Response.json(buildBangumiSearchResponse({ query, kind, items }), {
+    const page = await getCachedSearchPage(query, kind, parseSearchOffset(searchParams.get("offset")));
+    return Response.json(buildBangumiSearchResponse({ query, kind, ...page }), {
       headers: createSearchCacheHeaders(),
     });
   } catch (error) {
